@@ -49,22 +49,18 @@ ALLOWED_SCENES = ("biryani", "cinema", "gaming", "ladakh")
 
 def generate_qr_matrix(text: str):
     """
-    Pure-Python Byte-mode QR code matrix generator (Versions 1 to 10, ECC Level L)
-    with zero external dependencies so `/qr.png`, `/qr.svg`, and WhatsApp QR codes
-    work reliably even for longer greeting URLs.
+    Pure-Python Byte-mode QR code matrix generator (Versions 1 to 6, ECC Level L)
+    with proper multi-block Reed-Solomon interleaving for Version 6 so `/qr.png`,
+    `/qr.svg`, and `/wa-qr.png` scan reliably on every phone camera.
     """
     data_bytes = text.encode("utf-8")
     versions = [
-        {"v": 1, "size": 21, "data": 19, "ec": 7, "align": []},
-        {"v": 2, "size": 25, "data": 34, "ec": 10, "align": [6, 18]},
-        {"v": 3, "size": 29, "data": 55, "ec": 15, "align": [6, 22]},
-        {"v": 4, "size": 33, "data": 80, "ec": 20, "align": [6, 26]},
-        {"v": 5, "size": 37, "data": 108, "ec": 26, "align": [6, 30]},
-        {"v": 6, "size": 41, "data": 136, "ec": 36, "align": [6, 34]},
-        {"v": 7, "size": 45, "data": 156, "ec": 20, "align": [6, 22, 38]},
-        {"v": 8, "size": 49, "data": 194, "ec": 24, "align": [6, 24, 42]},
-        {"v": 9, "size": 53, "data": 232, "ec": 30, "align": [6, 26, 46]},
-        {"v": 10, "size": 57, "data": 274, "ec": 18, "align": [6, 28, 50]},
+        {"v": 1, "size": 21, "data": 19, "blocks": 1, "ec": 7, "align": []},
+        {"v": 2, "size": 25, "data": 34, "blocks": 1, "ec": 10, "align": [6, 18]},
+        {"v": 3, "size": 29, "data": 55, "blocks": 1, "ec": 15, "align": [6, 22]},
+        {"v": 4, "size": 33, "data": 80, "blocks": 1, "ec": 20, "align": [6, 26]},
+        {"v": 5, "size": 37, "data": 108, "blocks": 1, "ec": 26, "align": [6, 30]},
+        {"v": 6, "size": 41, "data": 136, "blocks": 2, "ec": 18, "align": [6, 34]},
     ]
     ver = next((item for item in versions if len(data_bytes) + 2 <= item["data"]), None)
     if ver is None:
@@ -120,15 +116,31 @@ def generate_qr_matrix(text: str):
         codewords.append(pads[pad_i % 2])
         pad_i += 1
 
-    rem = [0] * ver["ec"]
-    for cw in codewords:
-        factor = cw ^ rem[0]
-        rem.pop(0)
-        rem.append(0)
-        for j in range(ver["ec"]):
-            rem[j] ^= gf_mul(gen[j + 1], factor)
+    # Split into RS blocks and interleave (supports 1 block for V1-V5 and 2 blocks for V6)
+    num_blocks = ver["blocks"]
+    block_data_len = ver["data"] // num_blocks
+    data_blocks = []
+    ec_blocks = []
+    for b_idx in range(num_blocks):
+        block = codewords[b_idx * block_data_len:(b_idx + 1) * block_data_len]
+        data_blocks.append(block)
+        rem = [0] * ver["ec"]
+        for cw in block:
+            factor = cw ^ rem[0]
+            rem.pop(0)
+            rem.append(0)
+            for j in range(ver["ec"]):
+                rem[j] ^= gf_mul(gen[j + 1], factor)
+        ec_blocks.append(rem)
 
-    full_codewords = codewords + rem
+    full_codewords = []
+    for i in range(block_data_len):
+        for b_idx in range(num_blocks):
+            full_codewords.append(data_blocks[b_idx][i])
+    for i in range(ver["ec"]):
+        for b_idx in range(num_blocks):
+            full_codewords.append(ec_blocks[b_idx][i])
+
     n = ver["size"]
     grid = [[-1] * n for _ in range(n)]
     is_func = [[0] * n for _ in range(n)]
@@ -153,18 +165,18 @@ def generate_qr_matrix(text: str):
     place_finder(n - 7, 0)
 
     if len(ver["align"]) >= 2:
-        centers = ver["align"]
-        for r_idx in range(len(centers)):
-            for c_idx in range(len(centers)):
-                r0 = centers[r_idx]
-                c0 = centers[c_idx]
-                # Skip alignment patterns overlapping 7x7 finder zones
-                if (r0 < 9 and c0 < 9) or (r0 < 9 and c0 > n - 9) or (r0 > n - 9 and c0 < 9):
-                    continue
-                for r in range(-2, 3):
-                    for c in range(-2, 3):
-                        dark = max(abs(r), abs(c)) != 1
-                        set_mod(r0 + r, c0 + c, 1 if dark else 0, True)
+        a1 = ver["align"][1]
+        for r in range(-2, 3):
+            for c in range(-2, 3):
+                dark = max(abs(r), abs(c)) != 1
+                set_mod(a1 + r, a1 + c, 1 if dark else 0, True)
+
+    for i in range(8, n - 8):
+        set_mod(6, i, 1 if i % 2 == 0 else 0, True)
+        set_mod(i, 6, 1 if i % 2 == 0 else 0, True)
+    set_mod(n - 8, 8, 1, True)
+
+    for i in range(9):
         if i != 6:
             is_func[8][i] = 1
             is_func[i][8] = 1
@@ -851,13 +863,42 @@ HTML_PAGE = """<!DOCTYPE html>
       fullGreeting:
         'Merry Christmas! 🎄🎅 I completed the Secret Santa Holiday Quest! Here is my gift link: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo',
       qrGreeting:
-        'Merry Christmas! Completed Secret Santa Quest! Gift: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo'
+        'Merry Christmas! Gift: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF'
     };
 
     function getWhatsappGreetingUrl(shortForQr) {
       const msg = shortForQr ? GIFT_CONFIG.qrGreeting : GIFT_CONFIG.fullGreeting;
       return 'https://wa.me/' + GIFT_CONFIG.whatsappNumber + '?text=' + encodeURIComponent(msg);
     }
+
+    // =========================================================================
+    // 2. GITHUB REPOSITORY CARTOON SCENES (SERVED VIA PYTHON `/scene/<key>`)
+    // =========================================================================
+    const SHARED_SCENE_IMAGES = {
+      biryani: {
+        src: '/scene/biryani',
+        alt: "Secret Santa's Biryani Stop Cartoon Scene",
+        badge: "🍲 SECRET SANTA'S BIRYANI STOP!",
+        caption: "Hot Mutton Biryani beats North Pole cookies every single time!"
+      },
+      cinema: {
+        src: '/scene/cinema',
+        alt: 'Secret Santa Blockbuster Cinema Cartoon Scene',
+        badge: '🎬 TAKE 10/10 • BLOCKBUSTER!',
+        caption: 'Lights, Camera, Snowfall — Superhit Hero Entry!'
+      },
+      gaming: {
+        src: '/scene/gaming',
+        alt: 'Secret Santa Champion Gaming & Sports Cartoon Scene',
+        badge: '🏆 SECRET SANTA CHAMPION!',
+        caption: 'Undefeated Champion of the Winter Wonderland Arena!'
+      },
+      ladakh: {
+        src: '/scene/ladakh',
+        alt: 'Secret Santa Ladakh Motorcycle Adventure Cartoon Scene',
+        badge: '🏍️ LADAKH EXPEDITION!',
+        caption: 'High-altitude thump & Christmas lights across snowy passes!'
+      }
     };
 
     /**
@@ -1474,16 +1515,12 @@ HTML_PAGE = """<!DOCTYPE html>
       try {
         const dataBytes = Array.from(new TextEncoder().encode(text));
         const VERSIONS = [
-          { v: 1, size: 21, total: 26, data: 19, ec: 7, align: [] },
-          { v: 2, size: 25, total: 44, data: 34, ec: 10, align: [6, 18] },
-          { v: 3, size: 29, total: 70, data: 55, ec: 15, align: [6, 22] },
-          { v: 4, size: 33, total: 100, data: 80, ec: 20, align: [6, 26] },
-          { v: 5, size: 37, total: 134, data: 108, ec: 26, align: [6, 30] },
-          { v: 6, size: 41, total: 172, data: 136, ec: 36, align: [6, 34] },
-          { v: 7, size: 45, total: 192, data: 156, ec: 20, align: [6, 22, 38] },
-          { v: 8, size: 49, total: 242, data: 194, ec: 24, align: [6, 24, 42] },
-          { v: 9, size: 53, total: 292, data: 232, ec: 30, align: [6, 26, 46] },
-          { v: 10, size: 57, total: 346, data: 274, ec: 18, align: [6, 28, 50] }
+          { v: 1, size: 21, data: 19, blocks: 1, ec: 7, align: [] },
+          { v: 2, size: 25, data: 34, blocks: 1, ec: 10, align: [6, 18] },
+          { v: 3, size: 29, data: 55, blocks: 1, ec: 15, align: [6, 22] },
+          { v: 4, size: 33, data: 80, blocks: 1, ec: 20, align: [6, 26] },
+          { v: 5, size: 37, data: 108, blocks: 1, ec: 26, align: [6, 30] },
+          { v: 6, size: 41, data: 136, blocks: 2, ec: 18, align: [6, 34] }
         ];
         const ver = VERSIONS.find(function (item) {
           return dataBytes.length + 2 <= item.data;
@@ -1544,16 +1581,36 @@ HTML_PAGE = """<!DOCTYPE html>
           pIdx++;
         }
 
-        const rem = new Array(ver.ec).fill(0);
-        for (let i = 0; i < codewords.length; i++) {
-          const factor = codewords[i] ^ rem[0];
-          rem.shift();
-          rem.push(0);
-          for (let j = 0; j < ver.ec; j++) {
-            rem[j] ^= gfMul(gen[j + 1], factor);
+        const numBlocks = ver.blocks;
+        const blockDataLen = ver.data / numBlocks;
+        const dataBlocks = [];
+        const ecBlocks = [];
+        for (let bIdx = 0; bIdx < numBlocks; bIdx++) {
+          const block = codewords.slice(bIdx * blockDataLen, (bIdx + 1) * blockDataLen);
+          dataBlocks.push(block);
+          const rem = new Array(ver.ec).fill(0);
+          for (let i = 0; i < block.length; i++) {
+            const factor = block[i] ^ rem[0];
+            rem.shift();
+            rem.push(0);
+            for (let j = 0; j < ver.ec; j++) {
+              rem[j] ^= gfMul(gen[j + 1], factor);
+            }
+          }
+          ecBlocks.push(rem);
+        }
+
+        const fullCodewords = [];
+        for (let i = 0; i < blockDataLen; i++) {
+          for (let bIdx = 0; bIdx < numBlocks; bIdx++) {
+            fullCodewords.push(dataBlocks[bIdx][i]);
           }
         }
-        const fullCodewords = codewords.concat(rem);
+        for (let i = 0; i < ver.ec; i++) {
+          for (let bIdx = 0; bIdx < numBlocks; bIdx++) {
+            fullCodewords.push(ecBlocks[bIdx][i]);
+          }
+        }
 
         const N = ver.size;
         const grid = Array.from({ length: N }, function () { return new Int8Array(N).fill(-1); });
@@ -1572,21 +1629,21 @@ HTML_PAGE = """<!DOCTYPE html>
               const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
               const dark =
                 inBox &&
+                (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+              setMod(r0 + r, c0 + c, dark, true);
+            }
+          }
+        };
+        placeFinder(0, 0);
+        placeFinder(0, N - 7);
+        placeFinder(N - 7, 0);
+
         if (ver.align.length >= 2) {
-          const centers = ver.align;
-          for (let rIdx = 0; rIdx < centers.length; rIdx++) {
-            for (let cIdx = 0; cIdx < centers.length; cIdx++) {
-              const r0 = centers[rIdx];
-              const c0 = centers[cIdx];
-              if ((r0 < 9 && c0 < 9) || (r0 < 9 && c0 > N - 9) || (r0 > N - 9 && c0 < 9)) {
-                continue;
-              }
-              for (let r = -2; r <= 2; r++) {
-                for (let c = -2; c <= 2; c++) {
-                  const dark = Math.max(Math.abs(r), Math.abs(c)) !== 1;
-                  setMod(r0 + r, c0 + c, dark, true);
-                }
-              }
+          const a1 = ver.align[1];
+          for (let r = -2; r <= 2; r++) {
+            for (let c = -2; c <= 2; c++) {
+              const dark = Math.max(Math.abs(r), Math.abs(c)) !== 1;
+              setMod(a1 + r, a1 + c, dark, true);
             }
           }
         }
@@ -2055,6 +2112,23 @@ class SecretSantaRequestHandler(BaseHTTPRequestHandler):
         else:
             self.send_header("Cache-Control", "no-cache")
         self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        req_path = unquote(parsed.path)
+
+        # 1. Main interactive Secret Santa Holiday Quest page
+        if req_path in ("/", "/index.html"):
+            self._send_bytes(200, "text/html; charset=utf-8", HTML_PAGE.encode("utf-8"))
+            return
+
+        # 2. Health check endpoint for Render.com
+        if req_path == "/health":
+            payload = json.dumps({"status": "ok", "app": "Secret Santa Holiday Quest"}).encode("utf-8")
+            self._send_bytes(200, "application/json; charset=utf-8", payload)
+            return
+
         # 2b. Scannable QR code endpoints for https://secretsanta-4jf4.onrender.com/ and WhatsApp greeting
         if req_path == "/qr.png":
             png_bytes = render_qr_png_bytes(RENDER_QUEST_URL, scale=8, quiet=4)
@@ -2072,17 +2146,11 @@ class SecretSantaRequestHandler(BaseHTTPRequestHandler):
             from urllib.parse import quote
             wa_url = (
                 "https://wa.me/918138992247?text="
-                + quote("Merry Christmas! Completed Secret Santa Quest! Gift: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo")
+                + quote("Merry Christmas! Gift: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF")
             )
             png_bytes = render_qr_png_bytes(wa_url, scale=8, quiet=4)
             if png_bytes:
                 self._send_bytes(200, "image/png", png_bytes, cache_seconds=3600)
-                return
-
-        if req_path == "/qr.svg":
-            svg_text = render_qr_svg_string(RENDER_QUEST_URL, quiet=4)
-            if svg_text:
-                self._send_bytes(200, "image/svg+xml; charset=utf-8", svg_text.encode("utf-8"), cache_seconds=86400)
                 return
 
         # 3. Cartoon scene image route (`/scene/biryani`, `/scene/cinema`, `/scene/gaming`, `/scene/ladakh`)
