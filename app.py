@@ -49,8 +49,9 @@ ALLOWED_SCENES = ("biryani", "cinema", "gaming", "ladakh")
 
 def generate_qr_matrix(text: str):
     """
-    Pure-Python Byte-mode QR code matrix generator (Versions 1 to 6, ECC Level L)
-    with zero external dependencies so `/qr.png` and `/qr.svg` always work on Render.
+    Pure-Python Byte-mode QR code matrix generator (Versions 1 to 10, ECC Level L)
+    with zero external dependencies so `/qr.png`, `/qr.svg`, and WhatsApp QR codes
+    work reliably even for longer greeting URLs.
     """
     data_bytes = text.encode("utf-8")
     versions = [
@@ -60,6 +61,10 @@ def generate_qr_matrix(text: str):
         {"v": 4, "size": 33, "data": 80, "ec": 20, "align": [6, 26]},
         {"v": 5, "size": 37, "data": 108, "ec": 26, "align": [6, 30]},
         {"v": 6, "size": 41, "data": 136, "ec": 36, "align": [6, 34]},
+        {"v": 7, "size": 45, "data": 156, "ec": 20, "align": [6, 22, 38]},
+        {"v": 8, "size": 49, "data": 194, "ec": 24, "align": [6, 24, 42]},
+        {"v": 9, "size": 53, "data": 232, "ec": 30, "align": [6, 26, 46]},
+        {"v": 10, "size": 57, "data": 274, "ec": 18, "align": [6, 28, 50]},
     ]
     ver = next((item for item in versions if len(data_bytes) + 2 <= item["data"]), None)
     if ver is None:
@@ -148,18 +153,18 @@ def generate_qr_matrix(text: str):
     place_finder(n - 7, 0)
 
     if len(ver["align"]) >= 2:
-        a1 = ver["align"][1]
-        for r in range(-2, 3):
-            for c in range(-2, 3):
-                dark = max(abs(r), abs(c)) != 1
-                set_mod(a1 + r, a1 + c, 1 if dark else 0, True)
-
-    for i in range(8, n - 8):
-        set_mod(6, i, 1 if i % 2 == 0 else 0, True)
-        set_mod(i, 6, 1 if i % 2 == 0 else 0, True)
-    set_mod(n - 8, 8, 1, True)
-
-    for i in range(9):
+        centers = ver["align"]
+        for r_idx in range(len(centers)):
+            for c_idx in range(len(centers)):
+                r0 = centers[r_idx]
+                c0 = centers[c_idx]
+                # Skip alignment patterns overlapping 7x7 finder zones
+                if (r0 < 9 and c0 < 9) or (r0 < 9 and c0 > n - 9) or (r0 > n - 9 and c0 < 9):
+                    continue
+                for r in range(-2, 3):
+                    for c in range(-2, 3):
+                        dark = max(abs(r), abs(c)) != 1
+                        set_mod(r0 + r, c0 + c, 1 if dark else 0, True)
         if i != 6:
             is_func[8][i] = 1
             is_func[i][8] = 1
@@ -849,34 +854,10 @@ HTML_PAGE = """<!DOCTYPE html>
         'Merry Christmas! Completed Secret Santa Quest! Gift: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo'
     };
 
-    // =========================================================================
-    // 2. GITHUB REPOSITORY CARTOON SCENES (SERVED VIA PYTHON `/scene/<key>`)
-    // =========================================================================
-    const SHARED_SCENE_IMAGES = {
-      biryani: {
-        src: '/scene/biryani',
-        alt: "Secret Santa's Biryani Stop Cartoon Scene",
-        badge: "🍲 SECRET SANTA'S BIRYANI STOP!",
-        caption: "Hot Mutton Biryani beats North Pole cookies every single time!"
-      },
-      cinema: {
-        src: '/scene/cinema',
-        alt: 'Secret Santa Blockbuster Cinema Cartoon Scene',
-        badge: '🎬 TAKE 10/10 • BLOCKBUSTER!',
-        caption: 'Lights, Camera, Snowfall — Superhit Hero Entry!'
-      },
-      gaming: {
-        src: '/scene/gaming',
-        alt: 'Secret Santa Champion Gaming & Sports Cartoon Scene',
-        badge: '🏆 SECRET SANTA CHAMPION!',
-        caption: 'Undefeated Champion of the Winter Wonderland Arena!'
-      },
-      ladakh: {
-        src: '/scene/ladakh',
-        alt: 'Secret Santa Ladakh Motorcycle Adventure Cartoon Scene',
-        badge: '🏍️ LADAKH EXPEDITION!',
-        caption: 'High-altitude thump & Christmas lights across snowy passes!'
-      }
+    function getWhatsappGreetingUrl(shortForQr) {
+      const msg = shortForQr ? GIFT_CONFIG.qrGreeting : GIFT_CONFIG.fullGreeting;
+      return 'https://wa.me/' + GIFT_CONFIG.whatsappNumber + '?text=' + encodeURIComponent(msg);
+    }
     };
 
     /**
@@ -1432,9 +1413,9 @@ HTML_PAGE = """<!DOCTYPE html>
       if (val === '1990-07-10') return true;
       const normalized = val.replace(/[,./-]/g, ' ').replace(/\s+/g, ' ').trim();
       const validPatterns = [
-        '24 09 1999', '24 9 199*', '09 24 1999', '9 24 1999',
-        '1999 09 24', '1999 9 24', '24 september 1999', '24 sep 1999',
-        'september 24 1999', 'sep 24 1999', '24th september 1999', 'september 24th 1999'
+        '10 07 1990', '10 7 1990', '07 10 1990', '7 10 1990',
+        '1990 07 10', '1990 7 10', '10 july 1990', '10 jul 1990',
+        'july 10 1990', 'jul 10 1990', '10th july 1990', 'july 10th 1990'
       ];
       return validPatterns.indexOf(normalized) !== -1;
     }
@@ -1489,7 +1470,7 @@ HTML_PAGE = """<!DOCTYPE html>
     // 6. PURE-JS QR MATRIX GENERATOR (SINGLE <canvas>, ZERO EXTERNAL APIS)
     // =========================================================================
     function drawQrToCanvas(canvas, text) {
-      if (!canvas) return false;
+      if (!canvas || !text) return false;
       try {
         const dataBytes = Array.from(new TextEncoder().encode(text));
         const VERSIONS = [
@@ -1498,7 +1479,11 @@ HTML_PAGE = """<!DOCTYPE html>
           { v: 3, size: 29, total: 70, data: 55, ec: 15, align: [6, 22] },
           { v: 4, size: 33, total: 100, data: 80, ec: 20, align: [6, 26] },
           { v: 5, size: 37, total: 134, data: 108, ec: 26, align: [6, 30] },
-          { v: 6, size: 41, total: 172, data: 136, ec: 36, align: [6, 34] }
+          { v: 6, size: 41, total: 172, data: 136, ec: 36, align: [6, 34] },
+          { v: 7, size: 45, total: 192, data: 156, ec: 20, align: [6, 22, 38] },
+          { v: 8, size: 49, total: 242, data: 194, ec: 24, align: [6, 24, 42] },
+          { v: 9, size: 53, total: 292, data: 232, ec: 30, align: [6, 26, 46] },
+          { v: 10, size: 57, total: 346, data: 274, ec: 18, align: [6, 28, 50] }
         ];
         const ver = VERSIONS.find(function (item) {
           return dataBytes.length + 2 <= item.data;
@@ -1587,21 +1572,21 @@ HTML_PAGE = """<!DOCTYPE html>
               const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
               const dark =
                 inBox &&
-                (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
-              setMod(r0 + r, c0 + c, dark, true);
-            }
-          }
-        };
-        placeFinder(0, 0);
-        placeFinder(0, N - 7);
-        placeFinder(N - 7, 0);
-
-        if (ver.align.length) {
-          const a1 = ver.align[1];
-          for (let r = -2; r <= 2; r++) {
-            for (let c = -2; c <= 2; c++) {
-              const dark = Math.max(Math.abs(r), Math.abs(c)) !== 1;
-              setMod(a1 + r, a1 + c, dark, true);
+        if (ver.align.length >= 2) {
+          const centers = ver.align;
+          for (let rIdx = 0; rIdx < centers.length; rIdx++) {
+            for (let cIdx = 0; cIdx < centers.length; cIdx++) {
+              const r0 = centers[rIdx];
+              const c0 = centers[cIdx];
+              if ((r0 < 9 && c0 < 9) || (r0 < 9 && c0 > N - 9) || (r0 > N - 9 && c0 < 9)) {
+                continue;
+              }
+              for (let r = -2; r <= 2; r++) {
+                for (let c = -2; c <= 2; c++) {
+                  const dark = Math.max(Math.abs(r), Math.abs(c)) !== 1;
+                  setMod(r0 + r, c0 + c, dark, true);
+                }
+              }
             }
           }
         }
@@ -1870,10 +1855,8 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     function renderFinaleScreen() {
-      const fullWhatsappUrl =
-        'https://wa.me/' + GIFT_CONFIG.whatsappNumber + '?text=' + encodeURIComponent(GIFT_CONFIG.fullGreeting);
-      const qrWhatsappUrl =
-        'https://wa.me/' + GIFT_CONFIG.whatsappNumber + '?text=' + encodeURIComponent(GIFT_CONFIG.qrGreeting);
+      const fullWhatsappUrl = getWhatsappGreetingUrl(false);
+      const qrWhatsappUrl = getWhatsappGreetingUrl(true);
 
       dynamicStage.innerHTML = `
         <div class="festive-card animate-pop-in text-center">
@@ -1902,7 +1885,7 @@ HTML_PAGE = """<!DOCTYPE html>
               rel="noopener noreferrer"
               class="btn-primary-red"
             >
-              <span>🛍️ Open Your Gift on Amazon (www.amazon.com)</span>
+              <span>🛍️ Open Your Gift on Amazon</span>
             </a>
           </div>
 
@@ -1913,11 +1896,12 @@ HTML_PAGE = """<!DOCTYPE html>
             </div>
             <div class="w-52 h-52 mx-auto bg-white p-3 rounded-2xl border border-emerald-200 shadow-sm flex items-center justify-center">
               <canvas id="whatsappQrCanvas" class="w-full h-full object-contain rounded-lg"></canvas>
-              <svg id="whatsappQrFallback" viewBox="0 0 120 120" class="hidden-view w-full h-full">
-                <rect width="120" height="120" rx="12" fill="#ecfdf5" />
-                <text x="60" y="55" text-anchor="middle" font-size="28">📱</text>
-                <text x="60" y="78" text-anchor="middle" font-size="9" font-weight="700" fill="#065f46">Tap Button Below</text>
-              </svg>
+              <img
+                id="whatsappQrFallbackImg"
+                src="/wa-qr.png"
+                alt="WhatsApp Christmas Greeting QR Code for +91-8983685228"
+                class="hidden-view w-full h-full object-contain rounded-lg"
+              />
             </div>
             <p class="text-xs text-slate-600 mt-3">
               Scanning opens WhatsApp to <span class="font-bold text-slate-800">+91-8983685228</span> with your Christmas greeting &amp; gift link pre-filled.
@@ -1943,11 +1927,14 @@ HTML_PAGE = """<!DOCTYPE html>
       `;
 
       const qrCanvas = document.getElementById('whatsappQrCanvas');
+      const fallbackImg = document.getElementById('whatsappQrFallbackImg');
       const qrOk = drawQrToCanvas(qrCanvas, qrWhatsappUrl);
-      if (!qrOk && qrCanvas) {
-        qrCanvas.classList.add('hidden-view');
-        const fb = document.getElementById('whatsappQrFallback');
-        if (fb) fb.classList.remove('hidden-view');
+      if (!qrOk) {
+        if (qrCanvas) qrCanvas.classList.add('hidden-view');
+        if (fallbackImg) {
+          fallbackImg.src = '/wa-qr.png?t=' + Date.now();
+          fallbackImg.classList.remove('hidden-view');
+        }
       }
 
       document.getElementById('replayQuestBtn').addEventListener('click', function () {
@@ -2068,28 +2055,28 @@ class SecretSantaRequestHandler(BaseHTTPRequestHandler):
         else:
             self.send_header("Cache-Control", "no-cache")
         self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        parsed = urlparse(self.path)
-        req_path = unquote(parsed.path)
-
-        # 1. Main interactive Secret Santa Holiday Quest page
-        if req_path in ("/", "/index.html"):
-            self._send_bytes(200, "text/html; charset=utf-8", HTML_PAGE.encode("utf-8"))
-            return
-
-        # 2. Health check endpoint for Render.com
-        if req_path == "/health":
-            payload = json.dumps({"status": "ok", "app": "Secret Santa Holiday Quest"}).encode("utf-8")
-            self._send_bytes(200, "application/json; charset=utf-8", payload)
-            return
-
-        # 2b. Scannable QR code endpoints for https://secretsanta-4jf4.onrender.com/
+        # 2b. Scannable QR code endpoints for https://secretsanta-4jf4.onrender.com/ and WhatsApp greeting
         if req_path == "/qr.png":
             png_bytes = render_qr_png_bytes(RENDER_QUEST_URL, scale=8, quiet=4)
             if png_bytes:
                 self._send_bytes(200, "image/png", png_bytes, cache_seconds=86400)
+                return
+
+        if req_path == "/qr.svg":
+            svg_text = render_qr_svg_string(RENDER_QUEST_URL, quiet=4)
+            if svg_text:
+                self._send_bytes(200, "image/svg+xml; charset=utf-8", svg_text.encode("utf-8"), cache_seconds=86400)
+                return
+
+        if req_path == "/wa-qr.png":
+            from urllib.parse import quote
+            wa_url = (
+                "https://wa.me/918983685228?text="
+                + quote("Merry Christmas! Completed Secret Santa Quest! Gift: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo")
+            )
+            png_bytes = render_qr_png_bytes(wa_url, scale=8, quiet=4)
+            if png_bytes:
+                self._send_bytes(200, "image/png", png_bytes, cache_seconds=3600)
                 return
 
         if req_path == "/qr.svg":
