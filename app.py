@@ -844,9 +844,9 @@ HTML_PAGE = """<!DOCTYPE html>
       giftLink: 'https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo',
       whatsappNumber: '918983685228',
       fullGreeting:
-        'Merry Christmas! 🎄🎅 I completed the Secret Santa Holiday Quest! Here is my gift link: https://www.amazon.com',
+        'Merry Christmas! 🎄🎅 I completed the Secret Santa Holiday Quest! Here is my gift link: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo',
       qrGreeting:
-        'Merry Christmas! Completed Secret Santa Quest! Gift: https://www.amazon.com'
+        'Merry Christmas! Completed Secret Santa Quest! Gift: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo'
     };
 
     // =========================================================================
