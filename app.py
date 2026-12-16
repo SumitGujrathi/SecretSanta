@@ -847,7 +847,7 @@ HTML_PAGE = """<!DOCTYPE html>
     // =========================================================================
     const GIFT_CONFIG = {
       giftLink: 'https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo',
-      whatsappNumber: '918983685228',
+      whatsappNumber: '918138992247',
       fullGreeting:
         'Merry Christmas! 🎄🎅 I completed the Secret Santa Holiday Quest! Here is my gift link: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo',
       qrGreeting:
@@ -1899,12 +1899,12 @@ HTML_PAGE = """<!DOCTYPE html>
               <img
                 id="whatsappQrFallbackImg"
                 src="/wa-qr.png"
-                alt="WhatsApp Christmas Greeting QR Code for +91-8983685228"
+                alt="WhatsApp Christmas Greeting QR Code for +91-8138992247"
                 class="hidden-view w-full h-full object-contain rounded-lg"
               />
             </div>
             <p class="text-xs text-slate-600 mt-3">
-              Scanning opens WhatsApp to <span class="font-bold text-slate-800">+91-8983685228</span> with your Christmas greeting &amp; gift link pre-filled.
+              Scanning opens WhatsApp to <span class="font-bold text-slate-800">+91-8138992247</span> with your Christmas greeting &amp; gift link pre-filled.
             </p>
             <a
               href="${fullWhatsappUrl}"
@@ -2071,7 +2071,7 @@ class SecretSantaRequestHandler(BaseHTTPRequestHandler):
         if req_path == "/wa-qr.png":
             from urllib.parse import quote
             wa_url = (
-                "https://wa.me/918983685228?text="
+                "https://wa.me/918138992247?text="
                 + quote("Merry Christmas! Completed Secret Santa Quest! Gift: https://www.amazon.in/g/7JQ2DUJ72GCHHKUF?ref=gc_yo")
             )
             png_bytes = render_qr_png_bytes(wa_url, scale=8, quiet=4)
