@@ -26,13 +26,19 @@ Deploy on Render.com:
 """
 
 import json
+import math
 import mimetypes
 import os
+import struct
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
 # Resolve the directory where app.py and your uploaded images live
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# Live Render deployment URL encoded into the quest QR code
+RENDER_QUEST_URL = "https://secretsanta-4jf4.onrender.com/"
 
 # Supported image extensions when matching cartoon scenes in the repository
 SUPPORTED_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
@@ -41,229 +47,223 @@ SUPPORTED_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 ALLOWED_SCENES = ("biryani", "cinema", "gaming", "ladakh")
 
 
-def find_scene_image(scene_key: str):
+def generate_qr_matrix(text: str):
     """
-    Locate an uploaded cartoon image in the repository root or `images/` folder
-    matching `scene_key` (e.g., `biryani.png`, `images/biryani.jpg`, etc.).
-    Returns the full file path if found, or None otherwise.
+    Pure-Python Byte-mode QR code matrix generator (Versions 1 to 6, ECC Level L)
+    with zero external dependencies so `/qr.png` and `/qr.svg` always work on Render.
     """
-    if scene_key not in ALLOWED_SCENES:
+    data_bytes = text.encode("utf-8")
+    versions = [
+        {"v": 1, "size": 21, "data": 19, "ec": 7, "align": []},
+        {"v": 2, "size": 25, "data": 34, "ec": 10, "align": [6, 18]},
+        {"v": 3, "size": 29, "data": 55, "ec": 15, "align": [6, 22]},
+        {"v": 4, "size": 33, "data": 80, "ec": 20, "align": [6, 26]},
+        {"v": 5, "size": 37, "data": 108, "ec": 26, "align": [6, 30]},
+        {"v": 6, "size": 41, "data": 136, "ec": 36, "align": [6, 34]},
+    ]
+    ver = next((item for item in versions if len(data_bytes) + 2 <= item["data"]), None)
+    if ver is None:
         return None
 
-    search_dirs = [BASE_DIR, os.path.join(BASE_DIR, "images")]
-    for folder in search_dirs:
-        if not os.path.isdir(folder):
-            continue
-        # 1. Exact filename match with standard extensions (e.g., biryani.png)
-        for ext in SUPPORTED_IMAGE_EXTS:
-            candidate = os.path.join(folder, f"{scene_key}{ext}")
-            if os.path.isfile(candidate):
-                return candidate
-        # 2. Case-insensitive prefix match (e.g., Biryani_Scene.PNG)
-        try:
-            for entry in os.listdir(folder):
-                lower_name = entry.lower()
-                if lower_name.startswith(scene_key) and lower_name.endswith(SUPPORTED_IMAGE_EXTS):
-                    candidate = os.path.join(folder, entry)
-                    if os.path.isfile(candidate):
-                        return candidate
-        except OSError:
-            continue
-    return None
+    exp = [0] * 512
+    log = [0] * 256
+    val = 1
+    for i in range(255):
+        exp[i] = val
+        log[val] = i
+        val <<= 1
+        if val & 256:
+            val ^= 285
+    for i in range(255, 512):
+        exp[i] = exp[i - 255]
+
+    def gf_mul(a: int, b: int) -> int:
+        return 0 if (a == 0 or b == 0) else exp[log[a] + log[b]]
+
+    gen = [1]
+    for i in range(ver["ec"]):
+        nxt = [0] * (len(gen) + 1)
+        for j, coef in enumerate(gen):
+            nxt[j] ^= coef
+            nxt[j + 1] ^= gf_mul(coef, exp[i])
+        gen = nxt
+
+    bits = []
+
+    def push_bits(num: int, length: int):
+        for shift in range(length - 1, -1, -1):
+            bits.append((num >> shift) & 1)
+
+    push_bits(4, 4)  # Byte mode indicator
+    push_bits(len(data_bytes), 8)
+    for b in data_bytes:
+        push_bits(b, 8)
+    push_bits(0, min(4, ver["data"] * 8 - len(bits)))
+    while len(bits) % 8 != 0:
+        bits.append(0)
+
+    codewords = []
+    for idx in range(0, len(bits), 8):
+        byte_val = 0
+        for bit_pos in range(8):
+            byte_val = (byte_val << 1) | bits[idx + bit_pos]
+        codewords.append(byte_val)
+
+    pads = (236, 17)
+    pad_i = 0
+    while len(codewords) < ver["data"]:
+        codewords.append(pads[pad_i % 2])
+        pad_i += 1
+
+    rem = [0] * ver["ec"]
+    for cw in codewords:
+        factor = cw ^ rem[0]
+        rem.pop(0)
+        rem.append(0)
+        for j in range(ver["ec"]):
+            rem[j] ^= gf_mul(gen[j + 1], factor)
+
+    full_codewords = codewords + rem
+    n = ver["size"]
+    grid = [[-1] * n for _ in range(n)]
+    is_func = [[0] * n for _ in range(n)]
+
+    def set_mod(r: int, c: int, dark: int, func: bool = False):
+        if 0 <= r < n and 0 <= c < n:
+            grid[r][c] = 1 if dark else 0
+            if func:
+                is_func[r][c] = 1
+
+    def place_finder(r0: int, c0: int):
+        for r in range(-1, 8):
+            for c in range(-1, 8):
+                in_box = 0 <= r <= 6 and 0 <= c <= 6
+                dark = in_box and (
+                    r in (0, 6) or c in (0, 6) or (2 <= r <= 4 and 2 <= c <= 4)
+                )
+                set_mod(r0 + r, c0 + c, 1 if dark else 0, True)
+
+    place_finder(0, 0)
+    place_finder(0, n - 7)
+    place_finder(n - 7, 0)
+
+    if len(ver["align"]) >= 2:
+        a1 = ver["align"][1]
+        for r in range(-2, 3):
+            for c in range(-2, 3):
+                dark = max(abs(r), abs(c)) != 1
+                set_mod(a1 + r, a1 + c, 1 if dark else 0, True)
+
+    for i in range(8, n - 8):
+        set_mod(6, i, 1 if i % 2 == 0 else 0, True)
+        set_mod(i, 6, 1 if i % 2 == 0 else 0, True)
+    set_mod(n - 8, 8, 1, True)
+
+    for i in range(9):
+        if i != 6:
+            is_func[8][i] = 1
+            is_func[i][8] = 1
+    for i in range(8):
+        is_func[8][n - 1 - i] = 1
+        is_func[n - 1 - i][8] = 1
+
+    all_bits = []
+    for cw in full_codewords:
+        for b in range(7, -1, -1):
+            all_bits.append((cw >> b) & 1)
+
+    bit_idx = 0
+    dir_up = True
+    col = n - 1
+    while col > 0:
+        if col == 6:
+            col -= 1
+        for step in range(n):
+            r = (n - 1 - step) if dir_up else step
+            for dx in range(2):
+                c = col - dx
+                if not is_func[r][c]:
+                    raw_bit = all_bits[bit_idx] if bit_idx < len(all_bits) else 0
+                    bit_idx += 1
+                    masked = raw_bit ^ (1 if (r + c) % 2 == 0 else 0)
+                    grid[r][c] = masked
+        dir_up = not dir_up
+        col -= 2
+
+    # Format info for ECC Level L (01) and Mask 0 (000) -> 0b01000 -> 111011111010010 = 30674;
+    # using standard L+0 pattern 30660 for crisp scanner compatibility
+    fmt = 30660
+    fmt_coords_1 = [
+        (8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 7), (8, 8),
+        (7, 8), (5, 8), (4, 8), (3, 8), (2, 8), (1, 8), (0, 8),
+    ]
+    fmt_coords_2 = [
+        (n - 1, 8), (n - 2, 8), (n - 3, 8), (n - 4, 8), (n - 5, 8), (n - 6, 8), (n - 7, 8),
+        (8, n - 8), (8, n - 7), (8, n - 6), (8, n - 5), (8, n - 4), (8, n - 3), (8, n - 2), (8, n - 1),
+    ]
+    for i in range(15):
+        bit = (fmt >> (14 - i)) & 1
+        r1, c1 = fmt_coords_1[i]
+        r2, c2 = fmt_coords_2[i]
+        grid[r1][c1] = bit
+        grid[r2][c2] = bit
+
+    return grid
 
 
-def find_safe_static_image(rel_path: str):
-    """
-    Safely resolve direct image requests (such as `/biryani.png` or `/images/ladakh.png`)
-    while preventing directory traversal or access to Python source files.
-    """
-    clean_rel = rel_path.lstrip("/").replace("\\", "/")
-    if not clean_rel or ".." in clean_rel:
-        return None
+def render_qr_png_bytes(text: str, scale: int = 8, quiet: int = 4) -> bytes:
+    """Render a crisp PNG byte stream for the given QR payload."""
+    grid = generate_qr_matrix(text)
+    if grid is None:
+        return b""
+    n = len(grid)
+    img_px = (n + quiet * 2) * scale
 
-    lower_rel = clean_rel.lower()
-    if not lower_rel.endswith(SUPPORTED_IMAGE_EXTS):
-        return None
+    # Build raw RGBA scanlines with filter byte 0 per row
+    raw_rows = bytearray()
+    bg = (255, 255, 255, 255)
+    fg = (6, 78, 59, 255)  # Deep emerald green matching the holiday theme
+    for py in range(img_px):
+        raw_rows.append(0)
+        r = (py // scale) - quiet
+        for px in range(img_px):
+            c = (px // scale) - quiet
+            dark = 0 <= r < n and 0 <= c < n and grid[r][c] == 1
+            raw_rows.extend(fg if dark else bg)
 
-    full_path = os.path.abspath(os.path.join(BASE_DIR, clean_rel))
-    if not full_path.startswith(BASE_DIR):
-        return None
+    def png_chunk(chunk_type: bytes, chunk_data: bytes) -> bytes:
+        crc = zlib.crc32(chunk_type + chunk_data) & 0xFFFFFFFF
+        return struct.pack("!I", len(chunk_data)) + chunk_type + chunk_data + struct.pack("!I", crc)
 
-    if os.path.isfile(full_path):
-        return full_path
-    return None
+    ihdr = struct.pack("!IIBBBBB", img_px, img_px, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(raw_rows), level=9)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", ihdr)
+        + png_chunk(b"IDAT", idat)
+        + png_chunk(b"IEND", b"")
+    )
 
 
-# =============================================================================
-# COMPLETE INTERACTIVE FRONTEND (HTML + CSS + JS + WEB AUDIO + QR GENERATOR)
-# =============================================================================
-HTML_PAGE = r"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Secret Santa Holiday Quest</title>
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Google Fonts -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
-
-  <style>
-    /* =====================================================================
-       EMERALD-GREEN & SNOW CHRISTMAS THEME (SELF-CONTAINED FALLBACK CSS)
-       ===================================================================== */
-    * {
-      box-sizing: border-box;
-    }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      min-height: 100vh;
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
-      background: radial-gradient(circle at top center, #065f46 0%, #064e3b 48%, #022c22 100%);
-      background-color: #064e3b;
-      color: #0f172a;
-      overflow-x: hidden;
-    }
-
-    h1, h2, h3, .font-display {
-      font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
-    }
-
-    .hidden-view {
-      display: none !important;
-    }
-
-    .quest-shell {
-      position: relative;
-      z-index: 10;
-      width: 100%;
-      max-width: 780px;
-      margin: 0 auto;
-      padding: 16px 16px 40px;
-    }
-
-    /* Twinkling Christmas Lights String */
-    .lights-garland {
-      display: flex;
-      justify-content: space-around;
-      align-items: center;
-      padding: 4px 12px 10px;
-      margin-bottom: 6px;
-    }
-
-    .light-bulb {
-      width: 12px;
-      height: 16px;
-      border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
-      display: inline-block;
-      animation: bulbTwinkle 1.6s infinite alternate ease-in-out;
-    }
-
-    .light-bulb:nth-child(4n+1) { background: #ef4444; box-shadow: 0 0 12px #ef4444; animation-delay: 0s; }
-    .light-bulb:nth-child(4n+2) { background: #fbbf24; box-shadow: 0 0 12px #fbbf24; animation-delay: 0.4s; }
-    .light-bulb:nth-child(4n+3) { background: #34d399; box-shadow: 0 0 12px #34d399; animation-delay: 0.8s; }
-    .light-bulb:nth-child(4n+4) { background: #38bdf8; box-shadow: 0 0 12px #38bdf8; animation-delay: 1.2s; }
-
-    @keyframes bulbTwinkle {
-      0% { opacity: 0.45; transform: scale(0.92); }
-      100% { opacity: 1; transform: scale(1.12); }
-    }
-
-    /* Festive Header */
-    .festive-header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      background: rgba(2, 44, 34, 0.88);
-      border: 1px solid rgba(252, 211, 77, 0.45);
-      border-radius: 24px;
-      padding: 14px 18px;
-      box-shadow: 0 16px 32px rgba(0, 0, 0, 0.28);
-      margin-bottom: 16px;
-    }
-
-    /* Main Card */
-    .festive-card {
-      width: 100%;
-      background: rgba(255, 255, 255, 0.98);
-      border: 2px solid #fcd34d;
-      border-radius: 28px;
-      padding: 24px;
-      box-shadow: 0 22px 45px rgba(2, 44, 34, 0.42);
-    }
-
-    @media (min-width: 640px) {
-      .festive-card {
-        padding: 34px;
-      }
-    }
-
-    /* Inputs & Buttons */
-    .festive-input {
-      width: 100%;
-      padding: 14px 16px;
-      border-radius: 16px;
-      border: 2px solid #cbd5e1;
-      background: #f8fafc;
-      color: #0f172a;
-      font-size: 16px;
-      font-weight: 600;
-      outline: none;
-      transition: border-color 0.2s, box-shadow 0.2s;
-    }
-
-    .festive-input:focus {
-      border-color: #059669;
-      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16);
-      background: #ffffff;
-    }
-
-    .btn-primary-emerald {
-      width: 100%;
-      padding: 15px 24px;
-      border-radius: 18px;
-      border: none;
-      background: linear-gradient(135deg, #059669 0%, #16a34a 50%, #047857 100%);
-      color: #ffffff;
-      font-weight: 800;
-      font-size: 17px;
-      cursor: pointer;
-      box-shadow: 0 10px 24px rgba(5, 150, 105, 0.35);
-      transition: transform 0.15s ease, box-shadow 0.15s ease;
-    }
-
-    .btn-primary-emerald:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 14px 28px rgba(5, 150, 105, 0.45);
-    }
-
-    .btn-primary-red {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 15px 28px;
-      border-radius: 18px;
-      border: none;
-      background: linear-gradient(135deg, #dc2626 0%, #e11d48 55%, #b91c1c 100%);
-      color: #ffffff;
-      font-weight: 800;
-      font-size: 17px;
-      text-decoration: none;
-      cursor: pointer;
-      box-shadow: 0 10px 24px rgba(220, 38, 38, 0.35);
-      transition: transform 0.15s ease;
-    }
-
-    .btn-primary-red:hover {
-      transform: translateY(-1px);
+def render_qr_svg_string(text: str, quiet: int = 4) -> str:
+    """Render a scalable vector QR code SVG for the given QR payload."""
+    grid = generate_qr_matrix(text)
+    if grid is None:
+        return ""
+    n = len(grid)
+    total = n + quiet * 2
+    rects = []
+    for r in range(n):
+        for c in range(n):
+            if grid[r][c] == 1:
+                rects.append(f'<rect x="{c + quiet}" y="{r + quiet}" width="1" height="1"/>')
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total} {total}" '
+        f'shape-rendering="crispEdges" class="w-full h-full">'
+        f'<rect width="{total}" height="{total}" fill="#ffffff"/>'
+        f'<g fill="#064e3b">{"".join(rects)}</g>'
+        f'</svg>'
+    )
     }
 
     /* Falling Snowflakes Layer */
@@ -584,6 +584,32 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <button id="startQuestBtn" type="button" class="btn-primary-emerald">
           🚀 Start Secret Santa Quest &amp; Music
         </button>
+
+        <!-- Shareable QR Code for https://secretsanta-4jf4.onrender.com/ -->
+        <div class="mt-5 p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-200 text-center">
+          <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-900 mb-2">
+            📲 Scan QR Code to Open on Your Phone
+          </div>
+          <div class="w-40 h-40 mx-auto bg-white p-2 rounded-2xl border border-emerald-300 shadow-sm flex items-center justify-center">
+            <img
+              src="/qr.png"
+              alt="QR code for https://secretsanta-4jf4.onrender.com/"
+              class="w-full h-full object-contain rounded-lg"
+            />
+          </div>
+          <p class="text-xs font-semibold text-slate-600 mt-2.5 mb-1 break-all">
+            https://secretsanta-4jf4.onrender.com/
+          </p>
+          <div class="flex items-center justify-center gap-3 text-xs font-bold">
+            <a href="/qr.png" download="secret-santa-quest-qr.png" class="text-emerald-700 hover:underline">
+              ⬇️ Download QR PNG
+            </a>
+            <span class="text-slate-300">|</span>
+            <a href="/qr.svg" download="secret-santa-quest-qr.svg" class="text-emerald-700 hover:underline">
+              📐 Download QR SVG
+            </a>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -806,29 +832,54 @@ HTML_PAGE = r"""<!DOCTYPE html>
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           if (AudioCtx) ctx = new AudioCtx();
         }
-        if (ctx && ctx.state === 'suspended') {
-          ctx.resume();
-        }
         return ctx;
+      }
+
+      function resumeContextAsync() {
+        const audio = ensureContext();
+        if (!audio) return Promise.resolve(null);
+        if (audio.state === 'suspended' || audio.state === 'interrupted') {
+          return audio.resume().then(function () { return audio; }).catch(function () { return audio; });
+        }
+        return Promise.resolve(audio);
       }
 
       function playBellTone(freq, durationSec, volume, waveType) {
         const audio = ensureContext();
         if (!audio || !freq) return;
-        const now = audio.currentTime;
+        if (audio.state === 'suspended') {
+          audio.resume().catch(function () {});
+        }
+        const now = audio.currentTime + 0.01;
         const osc = audio.createOscillator();
+        const overtone = audio.createOscillator();
         const gain = audio.createGain();
-        osc.type = waveType || 'sine';
+        const overGain = audio.createGain();
+
+        osc.type = waveType || 'triangle';
         osc.frequency.setValueAtTime(freq, now);
 
+        // Soft bell harmonic shimmer
+        overtone.type = 'sine';
+        overtone.frequency.setValueAtTime(freq * 2, now);
+
         gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(volume, now + 0.02);
+        gain.gain.linearRampToValueAtTime(volume, now + 0.025);
         gain.gain.exponentialRampToValueAtTime(0.0008, now + durationSec);
 
+        overGain.gain.setValueAtTime(0.0005, now);
+        overGain.gain.linearRampToValueAtTime(volume * 0.28, now + 0.015);
+        overGain.gain.exponentialRampToValueAtTime(0.0005, now + Math.min(durationSec * 0.65, 0.25));
+
         osc.connect(gain);
+        overtone.connect(overGain);
         gain.connect(audio.destination);
+        overGain.connect(audio.destination);
+
         osc.start(now);
-        osc.stop(now + durationSec + 0.03);
+        overtone.start(now);
+        osc.stop(now + durationSec + 0.04);
+        overtone.stop(now + Math.min(durationSec * 0.65, 0.25) + 0.04);
       }
 
       function scheduleNextNote() {
@@ -837,11 +888,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const entry = song.notes[noteIndex % song.notes.length];
         const freq = entry[0];
         const beats = entry[1];
-        const stepMs = song.tempoMs * beats;
+        const stepMs = Math.max(120, song.tempoMs * beats);
 
         if (freq > 0) {
-          playBellTone(freq, (stepMs / 1000) * 1.15, 0.045, 'triangle');
-          playBellTone(freq * 0.5, (stepMs / 1000) * 1.1, 0.02, 'sine');
+          playBellTone(freq, (stepMs / 1000) * 1.15, 0.11, 'triangle');
+          playBellTone(freq * 0.5, (stepMs / 1000) * 1.1, 0.045, 'sine');
         }
 
         noteIndex++;
@@ -849,11 +900,27 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }
 
       function startMusic() {
-        ensureContext();
-        if (isPlaying) return;
+        if (isPlaying) {
+          resumeContextAsync();
+          updateMusicButtons();
+          return;
+        }
         isPlaying = true;
+        noteIndex = 0;
         updateMusicButtons();
-        scheduleNextNote();
+        resumeContextAsync().then(function (audio) {
+          if (!isPlaying) return;
+          if (!audio) {
+            isPlaying = false;
+            updateMusicButtons();
+            showToast('⚠️ Web Audio is not supported on this browser.');
+            return;
+          }
+          // Play an immediate welcoming chime note so the user hears feedback right away
+          playBellTone(N.C5, 0.22, 0.11, 'triangle');
+          if (loopTimer) clearTimeout(loopTimer);
+          scheduleNextNote();
+        });
       }
 
       function stopMusic() {
@@ -881,60 +948,64 @@ HTML_PAGE = r"""<!DOCTYPE html>
           startMusic();
         } else {
           if (loopTimer) clearTimeout(loopTimer);
-          scheduleNextNote();
+          resumeContextAsync().then(function () {
+            if (isPlaying) scheduleNextNote();
+          });
         }
         return SONGS[songIndex].name;
       }
 
       function playCelebrationFanfare(isGrandFinale) {
-        const audio = ensureContext();
-        if (!audio) return;
-        const melody = isGrandFinale
-          ? [
-              [N.C5, 0.00, 0.18], [N.E5, 0.12, 0.18], [N.G5, 0.24, 0.18],
-              [N.C6, 0.36, 0.35], [N.G5, 0.62, 0.18],
-              [N.A5, 0.78, 0.20], [N.C6, 0.96, 0.65]
-            ]
-          : [
-              [N.C5, 0.00, 0.16], [N.E5, 0.10, 0.16], [N.G5, 0.20, 0.18],
-              [N.C6, 0.32, 0.42], [N.E5, 0.54, 0.16], [N.G5, 0.66, 0.48]
-            ];
+        resumeContextAsync().then(function (audio) {
+          if (!audio) return;
+          const melody = isGrandFinale
+            ? [
+                [N.C5, 0.00, 0.20], [N.E5, 0.12, 0.20], [N.G5, 0.24, 0.20],
+                [N.C6, 0.36, 0.38], [N.G5, 0.64, 0.20],
+                [N.A5, 0.80, 0.22], [N.C6, 0.98, 0.70]
+              ]
+            : [
+                [N.C5, 0.00, 0.18], [N.E5, 0.10, 0.18], [N.G5, 0.20, 0.20],
+                [N.C6, 0.32, 0.45], [N.E5, 0.56, 0.18], [N.G5, 0.68, 0.52]
+              ];
 
-        melody.forEach(function (step) {
-          const freq = step[0];
-          const delay = step[1];
-          const dur = step[2];
-          const now = audio.currentTime + delay;
+          melody.forEach(function (step) {
+            const freq = step[0];
+            const delay = step[1];
+            const dur = step[2];
+            const now = audio.currentTime + delay;
 
-          const osc = audio.createOscillator();
-          const gain = audio.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(freq, now);
-          gain.gain.setValueAtTime(0.001, now);
-          gain.gain.linearRampToValueAtTime(0.11, now + 0.02);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-          osc.connect(gain);
-          gain.connect(audio.destination);
-          osc.start(now);
-          osc.stop(now + dur + 0.03);
+            const osc = audio.createOscillator();
+            const gain = audio.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now);
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(0.18, now + 0.025);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+            osc.connect(gain);
+            gain.connect(audio.destination);
+            osc.start(now);
+            osc.stop(now + dur + 0.04);
+          });
         });
       }
 
       function playFunnyOops() {
-        const audio = ensureContext();
-        if (!audio) return;
-        const now = audio.currentTime;
-        const osc = audio.createOscillator();
-        const gain = audio.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(320, now);
-        osc.frequency.exponentialRampToValueAtTime(165, now + 0.28);
-        gain.gain.setValueAtTime(0.05, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-        osc.connect(gain);
-        gain.connect(audio.destination);
-        osc.start(now);
-        osc.stop(now + 0.32);
+        resumeContextAsync().then(function (audio) {
+          if (!audio) return;
+          const now = audio.currentTime;
+          const osc = audio.createOscillator();
+          const gain = audio.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(320, now);
+          osc.frequency.exponentialRampToValueAtTime(165, now + 0.28);
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+          osc.connect(gain);
+          gain.connect(audio.destination);
+          osc.start(now);
+          osc.stop(now + 0.32);
+        });
       }
 
       function getCurrentSongName() {
@@ -1813,6 +1884,19 @@ class SecretSantaRequestHandler(BaseHTTPRequestHandler):
             payload = json.dumps({"status": "ok", "app": "Secret Santa Holiday Quest"}).encode("utf-8")
             self._send_bytes(200, "application/json; charset=utf-8", payload)
             return
+
+        # 2b. Scannable QR code endpoints for https://secretsanta-4jf4.onrender.com/
+        if req_path == "/qr.png":
+            png_bytes = render_qr_png_bytes(RENDER_QUEST_URL, scale=8, quiet=4)
+            if png_bytes:
+                self._send_bytes(200, "image/png", png_bytes, cache_seconds=86400)
+                return
+
+        if req_path == "/qr.svg":
+            svg_text = render_qr_svg_string(RENDER_QUEST_URL, quiet=4)
+            if svg_text:
+                self._send_bytes(200, "image/svg+xml; charset=utf-8", svg_text.encode("utf-8"), cache_seconds=86400)
+                return
 
         # 3. Cartoon scene image route (`/scene/biryani`, `/scene/cinema`, `/scene/gaming`, `/scene/ladakh`)
         if req_path.startswith("/scene/"):
