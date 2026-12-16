@@ -1454,9 +1454,9 @@ HTML_PAGE = """<!DOCTYPE html>
       if (val === '1990-07-10') return true;
       const normalized = val.replace(/[,./-]/g, ' ').replace(/\s+/g, ' ').trim();
       const validPatterns = [
-        '10 07 1990', '10 7 1990', '07 10 1990', '7 10 1990',
-        '1990 07 10', '1990 7 10', '10 july 1990', '10 jul 1990',
-        'july 10 1990', 'jul 10 1990', '10th july 1990', 'july 10th 1990'
+        '24 09 1999', '24 9 1999', '09 24 1999', '9 24 1999',
+        '1999 09 24', '1999 9 24', '24 september 1999', '24 sep 1999',
+        'september 24 1999', 'sep 24 1999', '24th september 1999', 'september 24th 1999'
       ];
       return validPatterns.indexOf(normalized) !== -1;
     }
