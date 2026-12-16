@@ -264,6 +264,206 @@ def render_qr_svg_string(text: str, quiet: int = 4) -> str:
         f'<g fill="#064e3b">{"".join(rects)}</g>'
         f'</svg>'
     )
+
+
+def find_scene_image(scene_key: str):
+    """
+    Locate an uploaded cartoon image in BASE_DIR or BASE_DIR/images for a scene key
+    (`biryani`, `cinema`, `gaming`, `ladakh`) across supported image extensions.
+    """
+    if scene_key not in ALLOWED_SCENES:
+        return None
+    search_dirs = [BASE_DIR, os.path.join(BASE_DIR, "images")]
+    for folder in search_dirs:
+        if not os.path.isdir(folder):
+            continue
+        for ext in SUPPORTED_IMAGE_EXTS:
+            candidate = os.path.join(folder, f"{scene_key}{ext}")
+            if os.path.isfile(candidate):
+                return candidate
+        for fname in os.listdir(folder):
+            stem, ext = os.path.splitext(fname)
+            if ext.lower() in SUPPORTED_IMAGE_EXTS and stem.lower().startswith(scene_key):
+                full_path = os.path.join(folder, fname)
+                if os.path.isfile(full_path):
+                    return full_path
+    return None
+
+
+def find_safe_static_image(req_path: str):
+    """Safely resolve a requested static image path inside BASE_DIR."""
+    rel = req_path.lstrip("/")
+    if not rel:
+        return None
+    normalized = os.path.normpath(rel)
+    if normalized.startswith("..") or os.path.isabs(normalized):
+        return None
+    _, ext = os.path.splitext(normalized)
+    if ext.lower() not in SUPPORTED_IMAGE_EXTS:
+        return None
+    full_path = os.path.abspath(os.path.join(BASE_DIR, normalized))
+    base_abs = os.path.abspath(BASE_DIR)
+    if not (full_path == base_abs or full_path.startswith(base_abs + os.sep)):
+        return None
+    if os.path.isfile(full_path):
+        return full_path
+    return None
+
+
+HTML_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Secret Santa Holiday Quest</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #14532d 0%, #064e3b 52%, #022c22 100%);
+      color: #0f172a;
+      overflow-x: hidden;
+    }
+
+    h1, h2, h3, .font-display {
+      font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    }
+
+    .hidden-view { display: none !important; }
+
+    .quest-shell {
+      position: relative;
+      z-index: 10;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 20px 16px 36px;
+    }
+
+    .festive-header {
+      background: linear-gradient(135deg, rgba(6, 78, 59, 0.96), rgba(4, 47, 46, 0.96));
+      border: 2px solid rgba(251, 191, 36, 0.65);
+      border-radius: 24px;
+      padding: 14px 18px;
+      margin-bottom: 18px;
+      box-shadow: 0 18px 36px rgba(0, 0, 0, 0.28);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .festive-card {
+      background: rgba(255, 253, 247, 0.98);
+      border: 2px solid rgba(251, 191, 36, 0.72);
+      border-radius: 28px;
+      padding: 24px 20px;
+      box-shadow: 0 24px 54px rgba(0, 0, 0, 0.34);
+    }
+
+    @media (min-width: 640px) {
+      .festive-card { padding: 32px; }
+    }
+
+    .festive-input {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 16px;
+      border: 2px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 15px;
+      font-weight: 600;
+      outline: none;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .festive-input:focus {
+      border-color: #10b981;
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.18);
+    }
+
+    .btn-primary-emerald {
+      width: 100%;
+      padding: 15px 20px;
+      border-radius: 18px;
+      border: 0;
+      background: linear-gradient(90deg, #059669 0%, #16a34a 55%, #0d9488 100%);
+      color: #ffffff;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+      font-size: 16px;
+      cursor: pointer;
+      box-shadow: 0 12px 24px rgba(5, 150, 105, 0.35);
+      transition: transform 0.15s ease, filter 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+    }
+
+    .btn-primary-emerald:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.05);
+    }
+
+    .btn-primary-red {
+      width: 100%;
+      padding: 15px 20px;
+      border-radius: 18px;
+      border: 0;
+      background: linear-gradient(90deg, #dc2626 0%, #e11d48 55%, #d97706 100%);
+      color: #ffffff;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+      font-size: 16px;
+      cursor: pointer;
+      box-shadow: 0 12px 24px rgba(220, 38, 38, 0.35);
+      transition: transform 0.15s ease, filter 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+    }
+
+    .btn-primary-red:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.05);
+    }
+
+    /* Twinkling Christmas Lights Garland */
+    .lights-garland {
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      padding: 0 12px 10px;
+      user-select: none;
+    }
+
+    .light-bulb {
+      width: 11px;
+      height: 15px;
+      border-radius: 50%;
+      animation: bulbBlink 1.5s infinite alternate;
+    }
+
+    .light-bulb:nth-child(4n+1) { background: #ef4444; box-shadow: 0 0 10px #ef4444; animation-delay: 0s; }
+    .light-bulb:nth-child(4n+2) { background: #fbbf24; box-shadow: 0 0 10px #fbbf24; animation-delay: 0.35s; }
+    .light-bulb:nth-child(4n+3) { background: #34d399; box-shadow: 0 0 10px #34d399; animation-delay: 0.7s; }
+    .light-bulb:nth-child(4n+4) { background: #38bdf8; box-shadow: 0 0 10px #38bdf8; animation-delay: 1.05s; }
+
+    @keyframes bulbBlink {
+      0% { opacity: 0.45; transform: scale(0.92); }
+      100% { opacity: 1; transform: scale(1.12); }
     }
 
     /* Falling Snowflakes Layer */
